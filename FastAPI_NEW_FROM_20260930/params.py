@@ -1096,8 +1096,12 @@ class QueryBuilder:
                 qualified_table(binding.dimension, self.catalog.catalog) if binding.dimension else report.dimension
             )
             marker = self.bind(plant)
+            # The dropdown sends the PlantCodeName (e.g. 'ESF1 - Valls'). The report column mapped to the
+            # Plant parameter may hold either the plant ID (PlantId, HarmonizedPlantId, ...) or the plant
+            # name (PlantCodeName, ...): match the dimension column of the same kind, never ID vs name.
+            dim_column = "`PlantCodeName`" if "name" in column.column.casefold() else "`PlantId`"
             return (
-                f"{expr} IN (SELECT DISTINCT `PlantId` FROM {dimension} "
+                f"{expr} IN (SELECT DISTINCT {dim_column} FROM {dimension} "
                 f"WHERE `PlantCodeName` = {marker})"
             )
 
@@ -1161,7 +1165,7 @@ class QueryBuilder:
                 candidates.append((col.parameter_max, True))
 
             # A date range (FROM and TO of the same column) is ONE condition: (FROM AND TO).
-            # That condition is combined with the other parameters using OR (decision D8).
+            # Every filled parameter (plant, lists, date ranges) is combined with the others using AND.
             range_conditions: List[str] = []
 
             for pid, is_max in candidates:
@@ -1197,10 +1201,10 @@ class QueryBuilder:
 
         self.user_conditions[section] = user_conditions
 
-        where = " OR ".join(f"({c})" for c in conditions) if conditions else "TRUE"
+        where = " AND ".join(f"({c})" for c in conditions) if conditions else "TRUE"
 
         # Supply chain model: masters keep only the batches that lie on connected paths.
-        # This is a restriction, so it is combined with AND (global parameters stay combined with OR).
+        # This is a restriction, so it is combined with AND as well.
         if report.is_master and report.sc_column is not None and self.sc_units is not None:
             if self.sc_units:
                 marker = self.bind(",".join(self.sc_units))

@@ -136,7 +136,7 @@ Databricks SQL Warehouse → schema traceability_poc
   <tr><td>Page / Section</td><td>Page label and pill name (parameters with the same Section are shown together in one pill).</td></tr>
   <tr><td>Name</td><td>Label of the field. Date ranges: names ending with FROM / TO.</td></tr>
   <tr><td>Format</td><td><code>free-text</code> (chips, several values), <code>dropdown</code> or <code>query</code> (list read from Query/QueryColumn, or PossibleValues), <code>calendar</code> (date + time).</td></tr>
-  <tr><td>Query / QueryColumn</td><td>Table and column that list the dropdown values (e.g. <code>dim_PULP_production_line</code> / <code>PulpProductionLine</code>). A parameter whose Name contains "plant" and has a Query is a Plant dropdown: it lists <code>PlantCodeName</code> and filters reports through the <code>PlantId</code> of that table. Other lists are narrowed by the selected plant when their table has a PlantCodeName column.</td></tr>
+  <tr><td>Query / QueryColumn</td><td>Table and column that list the dropdown values (e.g. <code>dim_PULP_production_line</code> / <code>PulpProductionLine</code>). A parameter whose Name contains "plant" and has a Query is a Plant dropdown: it lists <code>PlantCodeName</code> and filters reports through the <code>PlantId</code> of that table (or through <code>PlantCodeName</code> when the report column mapped to it is a name column, e.g. PlantCodeName). Other lists are narrowed by the selected plant when their table has a PlantCodeName column.</td></tr>
   <tr><td>PossibleValues</td><td>Fixed dropdown values (e.g. material types).</td></tr>
   <tr><td>SortOrder</td><td>Order of the field inside its pill.</td></tr>
 </table>
@@ -242,9 +242,9 @@ Databricks SQL Warehouse → schema traceability_poc
 <h2 id="masterslave">8. Master / slave report execution</h2>
 <ul>
   <li><b>Master reports</b> (isMasterTable = 1) are filtered by the global parameters mapped to their columns.
-      The filled parameters of one master are combined with <b>OR</b> (a row is kept if any filled parameter matches).
+      The filled parameters of one master are combined with <b>AND</b> (a row is kept only if every filled parameter matches).
       Exception: a <b>date range</b> (FROM and TO of the same column) is one condition,
-      <code>(date &gt;= FROM AND date &lt;= TO)</code>, combined with the other parameters using OR.
+      <code>(date &gt;= FROM AND date &lt;= TO)</code>, combined with the other parameters using AND.
       A master with no parameter filled is not filtered (paging limits the rows shown).</li>
   <li><b>Slave reports</b> (isMasterTable = 0) have no own filters: each column with a MasterTableColumn keeps only
       the values returned by that master column (several links are also combined with OR).
@@ -264,7 +264,7 @@ Databricks SQL Warehouse → schema traceability_poc
       <li>The paths of <code>v_chains</code> that contain the seeds are found, plus the next unit (<code>TOUT</code>) of each seed;
           all their nodes are returned with their prefixes (exact match, no text replacement).</li>
       <li>Each master that follows SYNC keeps only rows whose supply chain column is in that list:
-          <code>WHERE (global parameters combined with OR) AND sk_pk_tu IN (connected units)</code>. Slaves follow their master.</li>
+          <code>WHERE (global parameters combined with AND) AND sk_pk_tu IN (connected units)</code>. Slaves follow their master.</li>
     </ul></li>
   <li>Reports that do not follow SYNC (isSCconnected empty, e.g. Pulp and Quality) show a grey
       "Not affected by SYNC" tag and always use the global parameters only. The others show a green "Supply chain model" tag.</li>
