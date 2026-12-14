@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Traceability APP - DEV - Technical documentation</title>
+  <link rel="stylesheet" href="/static/common.css?v=sprint6-ui-1">
+  <link rel="stylesheet" href="/static/sprint6.css?v=sprint6-ui-1">
+  <script src="/static/common.js?v=sprint6-ui-1" defer></script>
+  <script src="/static/documentation.js?v=sprint6-ui-1" defer></script>
+</head>
+<!-- Technical documentation tab (last tab of the menu).
+     Static text below + live tables (sections 5, 7 and 15) filled by static/documentation.js
+     from /api/config and /api/params/definitions, so they always match the configuration tables. -->
+<body>
+<div class="container">
+  <header>
+    <img src="/static/logo.png" alt="Essity logo"
+         style="position:absolute;left:40px;top:50%;transform:translateY(-50%);height:60px;background:white;padding:8px 12px;border-radius:8px;">
+    <h1>Traceability APP – DEV</h1>
+    <p>Technical documentation</p>
+  </header>
+
+  <nav class="page-nav-wrap" aria-label="Main navigation">
+    <div class="page-nav"></div>
+  </nav>
+
+  <main class="table-section">
+    <section class="report-card doc">
+
+<h2 id="toc">Contents</h2>
+<ol class="toc">
+  <li><a href="#overview">What the app does</a></li>
+  <li><a href="#architecture">Architecture</a></li>
+  <li><a href="#files">Files of the app</a></li>
+  <li><a href="#config">The 3 configuration tables</a></li>
+  <li><a href="#pages">Pages and reports (live)</a></li>
+  <li><a href="#sources">Source objects behind each view</a></li>
+  <li><a href="#params">Global parameters (live)</a></li>
+  <li><a href="#masterslave">Master / slave report execution</a></li>
+  <li><a href="#sync">SYNC: the supply chain model</a></li>
+  <li><a href="#linked">Linked parameters</a></li>
+  <li><a href="#howto">How to... (maintenance tasks)</a></li>
+  <li><a href="#admin">Admin tools (SQL buttons)</a></li>
+  <li><a href="#deploy">Deployment</a></li>
+  <li><a href="#trouble">Troubleshooting</a></li>
+  <li><a href="#warnings">Configuration warnings (live)</a></li>
+</ol>
+
+<h2 id="overview">1. What the app does</h2>
+<p>
+  The Traceability APP follows a tissue product through the supply chain:
+  <b>Pulp → Papermaking → Mother reel deliveries → Converting → Finished goods deliveries</b>, plus <b>Quality</b>
+  notifications. Each page shows several <i>reports</i> (tables). The user fills <i>global parameters</i>
+  (plant, batch, order, dates...) and clicks <b>Run Query</b>; every report of the page is then queried in Databricks.
+</p>
+<p>
+  <b>What reports show, which filters exist and which reports follow SYNC is defined in 3 configuration tables</b>
+  in the schema <code>traceability_poc</code> (<a href="#config">section 4</a>). Most changes (new column, new filter,
+  new report, new title) need <b>no code change</b>: edit the table, then wait up to 5 minutes
+  (<code>CONFIG_CACHE_SECONDS</code> in main.py) or restart the app.
+</p>
+
+<h2 id="architecture">2. Architecture</h2>
+<pre>
+Browser (HTML + plain JavaScript, no framework)
+   │  templates/report.html   one template for the 6 report pages
+   │  static/common.js        pages + menu, session storage, API calls, report list from /api/config
+   │  static/params_panel.js  global parameters panel, SYNC switch, Run / Stop / Clear
+   │  static/report_page.js   one card per report: table, paging, copy, XLSX export, SQL button
+   ▼
+FastAPI backend (Databricks App: "uvicorn main:app", see app.yaml)
+   │  main.py    routes, configuration cache, Databricks connection, runs/cancel, export, SYNC execution
+   │  params.py  reads the configuration tables and BUILDS THE SQL
+   │             (ReportCatalog, QueryBuilder, build_sc_query)
+   │  config.py  SQL warehouse host / HTTP path, schema, ADMIN_USERS
+   ▼
+Databricks SQL Warehouse → schema traceability_poc
+   ├─ master_config_report_columns, master_config_global_param, master_config_reports  (configuration)
+   ├─ v_... report tables/views (one per report)
+   ├─ dim_... tables (dropdown values: plants, lines, delivery types, defect types, ...)
+   └─ v_chains (supply chain model used by SYNC)
+</pre>
+<p>
+  Every report is a plain <code>SELECT ... FROM traceability_poc.&lt;view&gt; WHERE ...</code>. User values are always
+  passed as bound parameters (never concatenated into the SQL). Limits (main.py / params.py):
+  report query <code>QUERY_TIMEOUT_SECONDS</code> = 20 s, export <code>EXPORT_TIMEOUT_SECONDS</code> = 20 s and
+  <code>MAX_EXPORT_ROWS</code> = 100 000 rows, dropdown lists <code>MAX_OPTION_VALUES</code> = 5 000 values,
+  4 queries in parallel (<code>QUERY_SLOTS</code>).
+</p>
+
+<h2 id="files">3. Files of the app</h2>
+<table>
+  <tr><th>File</th><th>What it contains / when to edit it</th></tr>
+  <tr><td><code>app.yaml</code></td><td>Start command of the Databricks App.</td></tr>
+  <tr><td><code>requirements.txt</code></td><td>Python packages.</td></tr>
+  <tr><td><code>config.py</code></td><td>SQL warehouse host and HTTP path, schema, <code>ADMIN_USERS</code> (e-mails that see the SQL buttons).</td></tr>
+  <tr><td><code>main.py</code></td><td>FastAPI routes (<code>REPORT_PAGES</code> = URLs of the report pages), configuration cache, dropdown options, runs, report data, XLSX export, SYNC execution, timeouts.</td></tr>
+  <tr><td><code>params.py</code></td><td>Query engine: <code>PARAMETERS</code> (fixed parameter IDs → fields), <code>LINKED_PARAMETERS</code>, <code>PROFILE_ORDER</code> (page order), <code>PAGE_LABELS</code>, <code>DIMENSIONS</code>, <code>ReportCatalog</code>, <code>QueryBuilder</code>, <code>build_sc_query</code>, <code>MAX_SC_UNITS</code>.</td></tr>
+  <tr><td><code>templates/report.html</code></td><td>The single HTML template of all report pages.</td></tr>
+  <tr><td><code>templates/documentation.html</code> + <code>static/documentation.js</code></td><td>This page; the JavaScript fills the live tables.</td></tr>
+  <tr><td><code>static/common.js</code></td><td><code>PAGES</code> (menu order, labels, parameter prefix of each page); loads <code>/api/config</code> and <code>/api/params/definitions</code>; built-in fallbacks if they fail.</td></tr>
+  <tr><td><code>static/params_panel.js</code></td><td>Global parameters panel (pink pills, searchable dropdowns, chips, linked fields), SYNC switch, admin supply chain SQL window, Run / Stop / Clear.</td></tr>
+  <tr><td><code>static/report_page.js</code></td><td>Report cards: Master/Slave tag, supply chain tag, "i" info, SQL button, paging, copy, XLSX export.</td></tr>
+  <tr><td><code>static/common.css</code>, <code>static/sprint6.css</code></td><td>Styles (Essity pink #F50082, navy #00005A). Sprint 6 styles are in sprint6.css.</td></tr>
+  <tr><td><code>tests/</code></td><td>Unit tests of the query engine (no Databricks needed).</td></tr>
+  <tr><td><code>PROJECT_CONTEXT.md</code>, <code>SPRINT6_STATUS.md</code></td><td>Project history and decisions.</td></tr>
+</table>
+
+<h2 id="config">4. The 3 configuration tables (schema traceability_poc)</h2>
+<p>They are loaded from the Excel file <code>master_config.xlsx</code> (one sheet per table). Column headers are read
+  ignoring case, spaces and underscores (e.g. <code>isSCparameter</code>, <code>isSCcparameter</code>, <code>is_SC_param</code> all work).</p>
+
+<h3>4.1 master_config_report_columns — sheet "ReportColumns" (one row per report column)</h3>
+<table>
+  <tr><th>Column</th><th>Meaning</th></tr>
+  <tr><td>FieldID</td><td>Unique ID of the row (e.g. <code>u-c5</code>). Slave reports point to it in MasterTableColumn.</td></tr>
+  <tr><td>Page</td><td>Page: pulp, papermaking, mrdeliveries, converting, finisheddeliveries, quality (case and spaces ignored).</td></tr>
+  <tr><td>Section</td><td>Report ID inside the page (e.g. u1, p3, md2, q4). All rows of one report have the same Section, Page and Table. The number sets the order of the report cards.</td></tr>
+  <tr><td>Table</td><td>View/table queried (the schema traceability_poc is added automatically).</td></tr>
+  <tr><td>Column</td><td>Column of the view (matched to the real name ignoring case and underscores).</td></tr>
+  <tr><td>Name</td><td>Column header shown in the report.</td></tr>
+  <tr><td>DataType</td><td>string / date / time / datetime. <b>If empty, it is guessed from the column name</b>: …DateTime or …Timestamp → datetime, …Date → date, …Time → time, otherwise string.</td></tr>
+  <tr><td>Show</td><td>1 = column displayed. Columns with 0 can still be used as filters or links.</td></tr>
+  <tr><td>ParameterID / ParameterIDmax</td><td>Global parameter that filters this column (e.g. <code>u-p6</code>). For dates: ParameterID = FROM, ParameterIDmax = TO.</td></tr>
+  <tr><td>Mandatory</td><td>Not enforced at the moment (no mandatory parameters).</td></tr>
+  <tr><td>isMasterTable</td><td>1 = master report (filtered by the global parameters). Same value on every row of the report.</td></tr>
+  <tr><td>MasterTableColumn</td><td>Slave reports only: FieldID of the master column this column follows (e.g. OrderNumber of u2 → <code>u-c5</code>).</td></tr>
+  <tr><td>isSCparameter</td><td>1 on the master column compared with the nodes of <code>v_chains</code> (normally <code>sk_pk_tu</code>). If no column has 1, <code>sk_pk_tu</code> is used.</td></tr>
+</table>
+
+<h3>4.2 master_config_global_param — sheet "GlobalParameters" (one row per parameter)</h3>
+<table>
+  <tr><th>Column</th><th>Meaning</th></tr>
+  <tr><td>ID</td><td><code>&lt;prefix&gt;-p&lt;number&gt;</code>. The prefix is the page: <code>u</code> Pulp, <code>pm</code> Papermaking, <code>md</code> MR deliveries, <code>cv</code> Converting, <code>fd</code> Finished goods deliveries, <code>q</code> Quality. It decides under which page the pill is shown.</td></tr>
+  <tr><td>Page / Section</td><td>Page label and pill name (parameters with the same Section are shown together in one pill).</td></tr>
+  <tr><td>Name</td><td>Label of the field. Date ranges: names ending with FROM / TO.</td></tr>
+  <tr><td>Format</td><td><code>free-text</code> (chips, several values), <code>dropdown</code> or <code>query</code> (list read from Query/QueryColumn, or PossibleValues), <code>calendar</code> (date + time).</td></tr>
+  <tr><td>Query / QueryColumn</td><td>Table and column that list the dropdown values (e.g. <code>dim_PULP_production_line</code> / <code>PulpProductionLine</code>). A parameter whose Name contains "plant" and has a Query is a Plant dropdown: it lists <code>PlantCodeName</code> and filters reports through the <code>PlantId</code> of that table. Other lists are narrowed by the selected plant when their table has a PlantCodeName column.</td></tr>
+  <tr><td>PossibleValues</td><td>Fixed dropdown values (e.g. material types).</td></tr>
+  <tr><td>SortOrder</td><td>Order of the field inside its pill.</td></tr>
+</table>
+
+<h3>4.3 master_config_reports — sheet "Report tables" (one row per report)</h3>
+<table>
+  <tr><th>Column</th><th>Meaning</th></tr>
+  <tr><td>Table</td><td>View of the report — <b>the link with master_config_report_columns.Table</b>.</td></tr>
+  <tr><td>Section</td><td>Number shown in the report circle (e.g. U-1, PM-3).</td></tr>
+  <tr><td>Title</td><td>Report title.</td></tr>
+  <tr><td>info</td><td>Text of the "i" button.</td></tr>
+  <tr><td>isSCconnected</td><td><b>1 = the report follows the supply chain model (SYNC)</b>. Empty / 0 = always global parameters only (e.g. Pulp, Quality). Slave reports follow their master. If the column does not exist, every master with a supply chain column follows SYNC.</td></tr>
+  <tr><td>Page, page position, isMasterTable, Source</td><td>Documentation only (the menu order is fixed in <code>PAGES</code>, common.js).</td></tr>
+</table>
+
+<h2 id="pages">5. Pages and reports (live from the configuration)</h2>
+<p>Built from <code>/api/config</code> each time this page opens. "Filters" = parameter IDs; "Follows" = master FieldID (slave reports).</p>
+<div id="docReports">Loading...</div>
+
+<h2 id="sources">6. Source objects behind each view</h2>
+<p>The report views and dim tables are Delta tables in <code>traceability_poc</code>. They are built by notebooks/SQL
+  outside the app; the app only reads them. The source system of each report is in the <code>Source</code> column of
+  master_config_reports (SAP S4, SAP ECC (AP1), Proficy).</p>
+<p>Grain = what one row of the report represents ("—" = not documented yet). Master / slave: see the live table in section 5.</p>
+<h3>Pulp production</h3>
+<p>This page shows pulp production: raw materials consumed, production orders and pulp batches.</p>
+<table>
+  <tr><th>Report ID</th><th>Title</th><th>Description</th><th>Grain</th><th>Dataset</th><th>Source</th></tr>
+  <tr><td>u-1</td><td>Material consumption for pulp production</td><td>Summary of raw materials consumed for the production of pulp</td><td>order</td><td><code>v_pulp_cons</code></td><td>Proficy, SAP S4</td></tr>
+  <tr><td>u-2</td><td>Pulp production orders</td><td>Summary of pulp production orders, with total produced quantity and start and end production dates.</td><td>order</td><td><code>v_Pulp_ProdOrders</code></td><td>Proficy</td></tr>
+  <tr><td>u-3</td><td>Pulp batches</td><td>Details about the production of pulp batches</td><td>batches</td><td><code>v_Pulp_ProdOrders_details</code></td><td>Proficy</td></tr>
+</table>
+<h3>Papermaking</h3>
+<table>
+  <tr><th>Report ID</th><th>Title</th><th>Description</th><th>Grain</th><th>Dataset</th><th>Source</th></tr>
+  <tr><td>pm-1</td><td>Material consumption for mother reel production</td><td>Summary of materials consumed in the paper machine.</td><td>—</td><td><code>v_pm_movcons</code></td><td>SAP S4, Proficy</td></tr>
+  <tr><td>pm-2</td><td>Paper machine production order</td><td>Summary of executed production orders in paper machine and product details.</td><td>—</td><td><code>v_PM_ProdOrders</code></td><td>Proficy</td></tr>
+  <tr><td>pm-3</td><td>Paper machine mother reels</td><td>Details about the mother reels production in paper machine and their SSCC.</td><td>—</td><td><code>v_PM_ProdOrders_details</code></td><td>Proficy</td></tr>
+  <tr><td>pm-4</td><td>Combiner production orders</td><td>Summary of executed production orders in combiner and product details.</td><td>—</td><td><code>v_CMB_ProdOrders</code></td><td>Proficy</td></tr>
+  <tr><td>pm-5</td><td>Combiner reels</td><td>Details about the child reels production in combiner and their SSCC.</td><td>—</td><td><code>v_CMB_ProdOrders_details</code></td><td>Proficy</td></tr>
+</table>
+<h3>Mother reel deliveries</h3>
+<p>This page shows mother reel handling units and their deliveries to customers.</p>
+<table>
+  <tr><th>Report ID</th><th>Title</th><th>Description</th><th>Grain</th><th>Dataset</th><th>Source</th></tr>
+  <tr><td>md-1</td><td>Mother reel deliveries</td><td>Summary of mother and combiner reel deliveries to customers.</td><td>delivery</td><td><code>v_halb_delivery_summary</code></td><td>SAP S4, Proficy</td></tr>
+  <tr><td>md-2</td><td>Mother reel handling units</td><td>Details about the mother reel / combiner reels in handling units, with their SSCC, material, quantity, etc., as well as the storage location, date of delivery, Ship to Customer and Sold To Customer.</td><td>handling units</td><td><code>v_halb_hu_cust</code></td><td>SAP S4, Proficy</td></tr>
+</table>
+<h3>Converting</h3>
+<table>
+  <tr><th>Report ID</th><th>Title</th><th>Description</th><th>Grain</th><th>Dataset</th><th>Source</th></tr>
+  <tr><td>cv-1</td><td>Material consumption for finished good production</td><td>Summary of various materials consumed in the converting line.</td><td>—</td><td><code>v_SALCONS_summary</code></td><td>Plain, scanning at line</td></tr>
+  <tr><td>cv-2</td><td>Material consumption details</td><td>Details of the batches of various materials consumed in the converting line.</td><td>—</td><td><code>v_SALCONS_details</code></td><td>Plain, scanning at line</td></tr>
+  <tr><td>cv-3</td><td>Finished goods production orders</td><td>Summary of the production orders and total produced quantities.</td><td>—</td><td><code>v_ZFIN_ProdOrders</code></td><td>Plain</td></tr>
+  <tr><td>cv-4</td><td>Finished goods pallets</td><td>Details of the produced pallets of the converting lines and their SSCC.</td><td>—</td><td><code>v_ZFIN_SSCC</code></td><td>Plain</td></tr>
+</table>
+<h3>Finished goods deliveries</h3>
+<table>
+  <tr><th>Report ID</th><th>Title</th><th>Description</th><th>Grain</th><th>Dataset</th><th>Source</th></tr>
+  <tr><td>fd-1</td><td>Finished goods deliveries</td><td>Summary of finished goods deliveries to customers.</td><td>—</td><td><code>v_zfin_delivery_summary</code></td><td>SAP S4, Plain</td></tr>
+  <tr><td>fd-2</td><td>Finished goods handling units</td><td>Details about the finished goods in handling units, with their SSCC and material.</td><td>—</td><td><code>v_zfin_hu_cust</code></td><td>SAP S4, Plain</td></tr>
+</table>
+<h3>Quality</h3>
+<p>This page shows quality notifications, including customer complaints and internal notifications.</p>
+<table>
+  <tr><th>Report ID</th><th>Title</th><th>Description</th><th>Grain</th><th>Dataset</th><th>Source</th></tr>
+  <tr><td>q-1</td><td>Product complaints</td><td>Details of product complaints raised by customers</td><td>notification</td><td><code>v_prod_complaints</code></td><td>SAP S4, SAP ECC (AP1)</td></tr>
+  <tr><td>q-2</td><td>Internal notifications on finished goods</td><td>Details of internal notifications on finished goods</td><td>notification</td><td><code>zfin_internalnotif</code></td><td>SAP S4, SAP ECC (AP1)</td></tr>
+  <tr><td>q-3</td><td>Internal notifications on mother reels</td><td>Details of internal notifications on mother reels</td><td>notification</td><td><code>halb_internalnotif</code></td><td>SAP S4, SAP ECC (AP1)</td></tr>
+  <tr><td>q-4</td><td>Internal notifications on raw materials and packaging</td><td>Details of internal notifications on raw materials and packaging</td><td>notification</td><td><code>rohverp_internalnotif</code></td><td>SAP S4, SAP ECC (AP1)</td></tr>
+  <tr><td>q-5</td><td>Vendor notifications</td><td>Details of vendor notifications</td><td>notification</td><td><code>Vendornotif</code></td><td>SAP S4, SAP ECC (AP1)</td></tr>
+</table>
+<h3>Dropdown (dim) tables and supply chain table</h3>
+<table>
+  <tr><th>Page</th><th>Tables</th></tr>
+  <tr><td>Pulp</td><td><code>dim_PULP_production_line</code></td></tr>
+  <tr><td>Papermaking</td><td><code>dim_PM_productionline</code>, <code>dim_CMB_productionline</code></td></tr>
+  <tr><td>Mother reel deliveries</td><td><code>dim_PM_productionline</code>, <code>dim_halbdeliverytype</code>, <code>dim_halbcustomer</code></td></tr>
+  <tr><td>Converting</td><td><code>dim_converting_productionline</code></td></tr>
+  <tr><td>Finished goods deliveries</td><td><code>dim_zfindeliverytype</code>, <code>v_salesshipcustomer</code>, <code>v_salessoldcustomer</code></td></tr>
+  <tr><td>Quality</td><td><code>dim_converting_productionline</code>, <code>v_salessoldcustomer</code>, <code>dim_notifdefecttype</code></td></tr>
+  <tr><td>SYNC</td><td><code>v_chains</code>: supply chain paths. <code>path_nodes</code> = array of tracing units (with prefixes such as <code>BA_</code>, <code>MR_</code>, <code>CR_</code>, <code>OR_</code>); <code>TIN</code> / <code>TOUT</code> = input / output unit of each link.</td></tr>
+</table>
+
+<h3>6.1 How the Pulp views are built</h3>
+<ul>
+  <li><code>dim_PULP_production_line</code>: <code>hvr_enriched.equipment_v3</code> + <code>ewow_enriched.plant_id</code> + <code>traceability_poc.v_prodplant</code>;
+      lines whose name (after the plant prefix) contains <code>DIP</code>, <code>OpType &gt; 0</code>.</li>
+  <li><code>v_Pulp_ProdOrders_details</code> (one row per pulp batch) and <code>v_Pulp_ProdOrders</code> (one row per order):
+      <code>hvr_enriched.production_v3</code> + <code>ewow_enriched.plant_id</code> + <code>ewow_curated.plant_golden_record</code> + <code>ewow_curated.material_golden_record</code>;
+      DIP lines, <code>optype &gt; 0</code>, <code>ProcessOrder</code> not null, <code>InitialQuantityX &gt; 0</code>.
+      Tracing unit: <code>sk_pk_tu = 'BA_' || EventNumber</code>.</li>
+  <li><code>v_pulp_cons</code>: fibre consumption from <code>traceability_temp.local_pfr_report_v_3</code> (recovered) and <code>traceability_temp.local_vfc_report_v_3</code> (virgin)
+      (temporary view <code>v_cpulp</code>), full outer join with SAP consumption/purchasing from <code>traceability_temp.v_rohverp_cons_mov</code>
+      (product area like '%ulp'), on order number and consumed material.</li>
+</ul>
+<p class="note">To see the exact SQL a report runs, use the admin <b>SQL</b> button of the report card (section 12).</p>
+
+<h2 id="params">7. Global parameters (live from the configuration)</h2>
+<p>Built from <code>/api/params/definitions</code>. 🔗 = linked parameter (section 10).</p>
+<div id="docParams">Loading...</div>
+
+<h2 id="masterslave">8. Master / slave report execution</h2>
+<ul>
+  <li><b>Master reports</b> (isMasterTable = 1) are filtered by the global parameters mapped to their columns.
+      The filled parameters of one master are combined with <b>OR</b> (a row is kept if any filled parameter matches).
+      Exception: a <b>date range</b> (FROM and TO of the same column) is one condition,
+      <code>(date &gt;= FROM AND date &lt;= TO)</code>, combined with the other parameters using OR.
+      A master with no parameter filled is not filtered (paging limits the rows shown).</li>
+  <li><b>Slave reports</b> (isMasterTable = 0) have no own filters: each column with a MasterTableColumn keeps only
+      the values returned by that master column (several links are also combined with OR).
+      The backend builds one SQL with CTEs, for example:
+      <code>WITH q1 AS (SELECT ... FROM master WHERE ...), q2 AS (SELECT ... FROM slave WHERE col IN (SELECT col FROM q1))</code>.</li>
+  <li>Master and slave tags are shown on every report card.</li>
+</ul>
+
+<h2 id="sync">9. SYNC: the supply chain model</h2>
+<ol>
+  <li><b>SYNC OFF</b> (default, and after Clear All): every report uses the global parameters only.</li>
+  <li><b>SYNC ON</b>: before the reports, <code>build_sc_query</code> (params.py) runs <b>once per Run Query</b>:
+    <ul>
+      <li><b>Seeds</b> = the batch IDs typed in PM / CMB produced batch, Produced batch or Consumed batch
+          (<code>SC_SEED_PARAMETERS</code>; a typed ID without prefix gets its prefix, e.g. PM → <code>MR_</code>, CMB → <code>CR_</code>).
+          If no batch ID is typed, the seeds are the supply chain column values of the masters that follow SYNC and have a user filter (plant alone does not count).</li>
+      <li>The paths of <code>v_chains</code> that contain the seeds are found, plus the next unit (<code>TOUT</code>) of each seed;
+          all their nodes are returned with their prefixes (exact match, no text replacement).</li>
+      <li>Each master that follows SYNC keeps only rows whose supply chain column is in that list:
+          <code>WHERE (global parameters combined with OR) AND sk_pk_tu IN (connected units)</code>. Slaves follow their master.</li>
+    </ul></li>
+  <li>Reports that do not follow SYNC (isSCconnected empty, e.g. Pulp and Quality) show a grey
+      "Not affected by SYNC" tag and always use the global parameters only. The others show a green "Supply chain model" tag.</li>
+  <li>Limits: <code>SC_TIMEOUT_SECONDS</code> = 60 s (main.py) and <code>MAX_SC_UNITS</code> = 50 000 connected units (params.py); above them the user must narrow the parameters.</li>
+</ol>
+
+<h2 id="linked">10. Linked parameters</h2>
+<p>These values are shown on two pages and always stay equal (editing one changes the other):</p>
+<table>
+  <tr><th>Converting</th><th>Finished goods deliveries</th></tr>
+  <tr><td>Produced Batch ID (cv-p5)</td><td>Batch ID (fd-p6)</td></tr>
+  <tr><td>Produced SSCC (cv-p6)</td><td>SSCC (fd-p7)</td></tr>
+  <tr><td>Produced Material Id (cv-p3)</td><td>Material ID (fd-p10)</td></tr>
+</table>
+<p>They are marked with 🔗 in the panel. Defined in <code>LINKED_PARAMETERS</code> (params.py): both IDs use the same field,
+  so there is only one value. In master_config_report_columns a column can use either ID (e.g. <code>cv-p5</code> or <code>fd-p6</code>).
+  If the Finished goods deliveries ID is not in master_config_global_param, the field is still shown in that page's pills.</p>
+
+<h2 id="howto">11. How to... (maintenance tasks)</h2>
+<details open><summary>Add, remove or rename a column of a report</summary>
+  <p>Add or edit the row in master_config_report_columns (same Page / Section / Table as the report). Show = 1 to display it.
+     If the view does not have the column yet, add it to the view first. Wait 5 minutes or restart the app.</p></details>
+<details><summary>Add a filter to a report</summary>
+  <p>Put the parameter ID in ParameterID (and ParameterIDmax for a date range) of that column. If the parameter does not exist, add it to master_config_global_param first.</p></details>
+<details><summary>Add a global parameter</summary>
+  <p>Add a row in master_config_global_param with a new ID of the page prefix (e.g. <code>q-p12</code>), Name, Format, Section and SortOrder.
+     No code change: the backend creates the field automatically. Only the IDs in <code>PARAMETERS</code> (params.py) have fixed field names.</p></details>
+<details><summary>Add a report to an existing page</summary>
+  <p>Create the view, add its rows in master_config_report_columns (new Section, e.g. q6) and one row in master_config_reports (Table, Section, Title, info, isSCconnected). It appears automatically.</p></details>
+<details><summary>Make a report follow (or ignore) SYNC</summary>
+  <p>Set master_config_reports.isSCconnected = 1 (follow) or leave it empty (ignore) on the master report. A master that follows SYNC must have the supply chain column (<code>sk_pk_tu</code>, or a column with isSCparameter = 1).</p></details>
+<details><summary>Add a new page</summary>
+  <ol>
+    <li>Choose a parameter prefix (e.g. <code>rm</code>).</li>
+    <li>static/common.js: add <code>{ id: "rm", page: "rawmaterials", label: "Raw materials" }</code> to <code>PAGES</code> at the right position.</li>
+    <li>main.py: add <code>"rawmaterials"</code> to <code>REPORT_PAGES</code>.</li>
+    <li>params.py: add <code>"rm"</code> to <code>PROFILE_ORDER</code> and the label to <code>PAGE_LABELS</code>.</li>
+    <li>Fill the 3 configuration tables (Page = rawmaterials, parameter IDs rm-p1, rm-p2, ...).</li>
+  </ol></details>
+<details><summary>Give someone the SQL buttons</summary>
+  <p>Add the e-mail to <code>ADMIN_USERS</code> in config.py (or set the environment variable ADMIN_USERS) and redeploy.</p></details>
+
+<h2 id="admin">12. Admin tools (SQL buttons)</h2>
+<ul>
+  <li><b>SQL</b> on each report card: the report query of the last load, with the values written in, ready to paste into a Databricks SQL editor.</li>
+  <li><b>SQL</b> next to the SYNC switch (SYNC on): the supply chain model query, the arguments passed, the seeds and the first connected units.</li>
+</ul>
+
+<h2 id="deploy">13. Deployment</h2>
+<ol>
+  <li>Copy the files into the source folder of the Databricks App (Workspace).</li>
+  <li>Deploy the App (Compute → Apps → the app → Deploy). <code>app.yaml</code> starts <code>uvicorn main:app</code>.</li>
+  <li>Configuration table changes need no deploy (5-minute cache).</li>
+  <li>After changing CSS/JS, change the <code>?v=</code> tag in the templates so browsers load the new files.</li>
+  <li>Unit tests (local): <code>PYTHONPATH=. python -m unittest tests.test_sprint5 tests.test_sprint6</code>.</li>
+</ol>
+
+<h2 id="trouble">14. Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Where to look</th></tr>
+  <tr><td>A report is missing</td><td>Section 15 (warnings): a configuration row is wrong (one Section with different Table/Page, no Show = 1, duplicate column...).</td></tr>
+  <tr><td>A dropdown is empty</td><td>Query / QueryColumn of the parameter; the dim table exists and has data; a plant is selected.</td></tr>
+  <tr><td>"timed out"</td><td>Narrow the parameters, or raise QUERY_TIMEOUT_SECONDS / SC_TIMEOUT_SECONDS in main.py.</td></tr>
+  <tr><td>SYNC returns nothing</td><td>Admin SQL next to SYNC: check the seeds and that the values exist in <code>v_chains.path_nodes</code>.</td></tr>
+  <tr><td>Changes are not visible</td><td>Wait 5 minutes (configuration cache) or restart the app; hard refresh the browser (Ctrl+F5).</td></tr>
+  <tr><td>The app does not start</td><td>Databricks App logs: Python error in main.py / params.py, or SQL warehouse not reachable (config.py).</td></tr>
+</table>
+
+<h2 id="warnings">15. Configuration warnings (live)</h2>
+<p>Problems found while reading the configuration tables (from <code>/api/config</code> and <code>/api/params/definitions</code>).</p>
+<div id="docWarnings">Loading...</div>
+
+    </section>
+  </main>
+</div>
+</body>
+</html>

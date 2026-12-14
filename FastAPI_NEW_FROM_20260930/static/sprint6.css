@@ -1,0 +1,71 @@
+/* Sprint 6 additions (loaded after common.css): pills-only parameter panel, linked fields,
+   supply chain tags on report cards, Technical documentation page. */
+
+/* ---- menu: documentation tab at the end ---- */
+.page-nav a.nav-doc { border: 1px dashed #b9c6dc; }
+.page-nav a.nav-doc.active { border-color: var(--navy); }
+
+/* ---- global parameters: no left rail, one bar of pink pills grouped by page ---- */
+.gp-layout.gp-pills-only { display: block; }
+.section-pills.section-pills-all {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  border-bottom: none;
+  margin-bottom: 10px;
+}
+.pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+.pill-group.current-page { border-color: var(--pink); box-shadow: 0 0 0 1px var(--pink-soft); }
+.pill-group-label {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--navy);
+  margin-right: 4px;
+}
+.section-pills-all .section-pill { border-radius: 6px 6px 0 0; padding: 6px 10px; }
+
+/* ---- linked parameters (same value on two pages) ---- */
+.linked-mark { margin-left: 6px; font-size: 0.8rem; cursor: help; }
+.param-linked .param-label { color: var(--pink); }
+
+/* ---- report cards: affected by the supply chain model or not ---- */
+.report-sc {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid;
+  cursor: help;
+}
+.report-sc.sc-on { background: #e6f5ec; color: #00703a; border-color: #9fd6b5; }
+.report-sc.sc-off { background: #f4f4f5; color: #6b7280; border-color: #d4d4d8; }
+
+/* ---- Technical documentation page ---- */
+.doc { line-height: 1.55; color: #1f2937; }
+.doc h2 { color: var(--navy); margin: 26px 0 8px; font-size: 1.15rem; border-bottom: 2px solid var(--pink-soft); padding-bottom: 4px; }
+.doc h3 { color: var(--navy); margin: 18px 0 6px; font-size: 1rem; }
+.doc p, .doc li { font-size: 0.92rem; }
+.doc ul, .doc ol { padding-left: 22px; }
+.doc code { background: #f3f4f6; border-radius: 4px; padding: 1px 5px; font-size: 0.85rem; }
+.doc pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; overflow: auto; font-size: 0.8rem; }
+.doc table { border-collapse: collapse; width: 100%; margin: 8px 0 14px; font-size: 0.82rem; }
+.doc th, .doc td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; vertical-align: top; }
+.doc th { background: var(--navy); color: #fff; }
+.doc tr:nth-child(even) td { background: #f8fafc; }
+.doc .toc { columns: 2; background: var(--pink-soft); border-radius: 10px; padding: 12px 12px 12px 30px; }
+.doc .note { background: #fff7e6; border-left: 4px solid var(--amber); padding: 8px 12px; border-radius: 6px; }
+.doc .yes { color: #00703a; font-weight: 700; }
+.doc .no { color: #9ca3af; }
+.doc details { margin: 6px 0; }
+.doc summary { cursor: pointer; font-weight: 700; color: var(--navy); }
