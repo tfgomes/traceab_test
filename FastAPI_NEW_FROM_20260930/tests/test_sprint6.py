@@ -6,7 +6,7 @@ Database-free regression checks for Sprint 6:
 - isSCcparameter header spelling
 - master_config_reports: title / number / info / isSCconnected (reports not affected by SYNC)
 - SYNC: global parameters combined with OR, then AND the supply chain filter
-- date ranges: FROM AND TO of the same column = one condition (bug B3, decision D8)
+- date ranges: FROM AND TO of the same column = one condition (bug B3); all filters combined with AND
 - linked parameters Converting <-> Finished goods deliveries (Batch ID, SSCC, Material ID)
 
 Run from the application directory:
@@ -222,25 +222,26 @@ class ReportSettingsTests(unittest.TestCase):
 
 
 class SyncAndTests(unittest.TestCase):
-    def test_or_between_parameters_and_supply_chain(self):
+    def test_and_between_parameters_and_supply_chain(self):
         query, _, _ = build_query(
             catalog(), "papermaking", "p3",
             GlobalParams(pm_order_number=multi("123"), pm_reel_batch_id=multi("MR_1")),
             sc_units=["MR_1", "CR_2"],
         )
-        self.assertIn(") OR (", query)
+        self.assertIn(") AND (", query)
+        self.assertNotIn(") OR (", query.split("\n")[0])
         self.assertIn(") AND t.`BatchId` IN (SELECT explode(split(", query)
 
     def test_supply_chain_only(self):
         query, _, _ = build_query(catalog(), "papermaking", "p3", GlobalParams(), sc_units=["MR_1"])
         self.assertIn("WHERE t.`BatchId` IN (SELECT explode(split(", query)
 
-    def test_no_sync_keeps_or_only(self):
+    def test_no_sync_keeps_and_only(self):
         query, _, _ = build_query(
             catalog(), "papermaking", "p3",
             GlobalParams(pm_order_number=multi("123"), pm_reel_batch_id=multi("MR_1")),
         )
-        self.assertIn(") OR (", query)
+        self.assertIn(") AND (", query)
         self.assertNotIn("explode", query)
 
     def test_not_connected_report_ignores_units(self):
@@ -250,7 +251,7 @@ class SyncAndTests(unittest.TestCase):
 
 
 class DateRangeTests(unittest.TestCase):
-    """B3 / decision D8: FROM and TO of the same column are one condition (AND), OR with the others."""
+    """B3: FROM and TO of the same column are one condition (AND), AND with the others."""
 
     def where(self, **params):
         query, binds, _ = build_query(catalog(), "pulp", "u3", GlobalParams(**params))
@@ -259,12 +260,12 @@ class DateRangeTests(unittest.TestCase):
     def test_from_and_to_are_one_condition(self):
         where, _ = self.where(u_p4="2026-01-01", u_p5="2026-01-31")
         self.assertIn("(DATE(t.`ProdDate`) >= CAST(:p0 AS DATE) AND DATE(t.`ProdDate`) <= CAST(:p1 AS DATE))", where)
-        self.assertNotIn(") OR (DATE(t.`ProdDate`) <=", where)
+        self.assertNotIn(") AND (DATE(t.`ProdDate`) <=", where)
 
-    def test_range_or_other_parameters(self):
+    def test_range_and_other_parameters(self):
         where, binds = self.where(u_p4="2026-01-01", u_p5="2026-01-31", u_p6=multi("1000"))
         self.assertIn("(CAST(t.`OrderNumber` AS STRING) IN (", where)
-        self.assertIn(") OR (DATE(t.`ProdDate`) >=", where)
+        self.assertIn(") AND (DATE(t.`ProdDate`) >=", where)
         self.assertIn("AND DATE(t.`ProdDate`) <=", where)
         self.assertEqual(sorted(binds.values()), ["1000", "2026-01-01", "2026-01-31"])
 
@@ -280,6 +281,29 @@ class DateRangeTests(unittest.TestCase):
         )
         self.assertIn(") AND t.`BatchId` IN (SELECT explode(split(", query)
         self.assertTrue(meta["supply_chain"])
+
+
+class PlantFilterTests(unittest.TestCase):
+    """The plant dropdown sends PlantCodeName: an ID column matches PlantId, a name column matches PlantCodeName."""
+
+    def first_cte(self, rows):
+        definitions()
+        query, _, _ = build_query(ReportCatalog(rows), "papermaking", "p3",
+                                  GlobalParams(plant_code_name="ESF1 - Valls", pm_order_number=multi("1")))
+        return query.split("\n")[0]
+
+    def test_id_column_matches_plant_id(self):
+        where = self.first_cte(catalog_rows())
+        self.assertIn("(t.`PlantId` IN (SELECT DISTINCT `PlantId` FROM", where)
+        self.assertIn(") AND (", where)
+
+    def test_name_column_matches_plant_code_name(self):
+        rows = [r for r in catalog_rows() if r["FieldID"] != "pm-c3"]
+        rows.append(row("pm-c3", "Papermaking", "p3", "v_PM_ProdOrders_details", "PlantCodeName", 1, "pm-p1",
+                        sc=0, sc_header="isSCcparameter"))
+        where = self.first_cte(rows)
+        self.assertIn("(t.`PlantCodeName` IN (SELECT DISTINCT `PlantCodeName` FROM", where)
+        self.assertNotIn("SELECT DISTINCT `PlantId`", where)
 
 
 class LinkedParameterTests(unittest.TestCase):
